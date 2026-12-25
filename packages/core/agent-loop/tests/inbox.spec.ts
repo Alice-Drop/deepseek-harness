@@ -299,4 +299,44 @@ describe('ReactLoopInbox', () => {
     agent.inbox.clear()
     expect(session.snapshotEvents()).toHaveLength(beforeClear + 2)
   })
+
+  it('claimOrdered keeps an earlier queued prompt before later steering', async () => {
+    const { agent, inbox } = await inboxAgent('ordered-step')
+    const queued = createUserMessage({ content: [{ type: 'text', text: 'queued' }], source: { kind: 'user' } })
+    const steering = createUserMessage({ content: [{ type: 'text', text: 'steer' }], source: { kind: 'user' } })
+    agent.inbox.append('next-turn', queued)
+    agent.inbox.append('next-step', steering)
+
+    expect(inbox.claimOrdered('next-step', 1)).toEqual([queued, steering])
+    expect(agent.inbox.nextTurn).toEqual([])
+    expect(agent.inbox.nextStep).toEqual([])
+  })
+
+  it('claimOrdered promotes only the contiguous human next-turn prefix', async () => {
+    const { agent, inbox } = await inboxAgent('ordered-prefix')
+    const human = createUserMessage({ content: [{ type: 'text', text: 'human' }], source: { kind: 'user' } })
+    const model = createUserMessage({
+      content: [{ type: 'text', text: 'model continuation' }],
+      source: { kind: 'model', provider: 'mock', model: 'mock' },
+    })
+    const later = createUserMessage({ content: [{ type: 'text', text: 'later human' }], source: { kind: 'user' } })
+    agent.inbox.append('next-turn', human)
+    agent.inbox.append('next-turn', model)
+    agent.inbox.append('next-turn', later)
+
+    expect(inbox.claimOrdered('next-step', 1)).toEqual([human])
+    expect(agent.inbox.nextTurn).toEqual([model, later])
+  })
+
+  it('claimOrdered preserves the first insertion position of a reinserted message', async () => {
+    const { agent, inbox } = await inboxAgent('ordered-reinsert')
+    const first = createUserMessage({ content: [{ type: 'text', text: 'first' }], source: { kind: 'user' } })
+    const second = createUserMessage({ content: [{ type: 'text', text: 'second' }], source: { kind: 'user' } })
+    agent.inbox.append('next-turn', first)
+    agent.inbox.append('next-turn', second)
+
+    expect(inbox.claim('next-turn', 1)).toEqual([first])
+    agent.inbox.prepend('next-turn', first)
+    expect(inbox.claimOrdered('next-step', 2)).toEqual([first, second])
+  })
 })

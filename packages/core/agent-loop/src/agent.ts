@@ -292,7 +292,9 @@ export class ReactLoopAgent implements Agent {
     /* v8 ignore next -- private callers establish the running phase before proposing a step */
     if (this.phase.kind !== 'running') throw new Error(`agent "${this.id}": pre-step outside running phase`)
     const signal = this.phase.abort.signal
-    const claimed = this.inbox.claim(target, position.turn)
+    const claimed = this.loopCtx.agentLoop.config.orderedDelivery && this.session.header.origin !== 'subagent'
+      ? this.inbox.claimOrdered(target, position.turn)
+      : this.inbox.claim(target, position.turn)
     const selection = this.model.current()
     if (selection === undefined) {
       throw new Error(`agent "${this.id}" has no provider/model: set AgentOptions.provider and AgentOptions.model or record a model selection`)

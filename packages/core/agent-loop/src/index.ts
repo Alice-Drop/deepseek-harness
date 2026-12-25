@@ -153,6 +153,11 @@ export interface Config {
    */
   maxParallelToolCalls: Volatile<number>
   /**
+   * Deliver queued human prompts and steering input in first-arrival order at
+   * the next step boundary. Omission keeps ordinary follow-ups in their own turns.
+   */
+  orderedDelivery: boolean
+  /**
    * Ignored at startup. Falsy values and empty arrays are silent. Other values produce one warning per load.
    * @deprecated Create and resume Agents through `ctx.agents`.
    */
@@ -161,6 +166,7 @@ export interface Config {
 
 const profileConfig = z.object({
   maxParallelToolCalls: z.number().step(1).min(1).default(DEFAULT_MAX_PARALLEL_TOOL_CALLS).volatile(),
+  orderedDelivery: z.boolean().default(false).description('Deliver queued human prompts and steering input in arrival order at the next step boundary.'),
   agents: z.any<unknown>().description('Deprecated and ignored. Create and resume Agents through ctx.agents.'),
 })
 
@@ -169,7 +175,7 @@ export class AgentLoop extends Service {
   static inject = ['agents', 'sessions', 'llm', 'tools', 'systemPrompt', 'sessionProjections', 'sessionData']
 
   /** Runtime schema for the parallel-call budget and the deprecated startup configuration. */
-  static Config: z<{ maxParallelToolCalls?: number; agents?: unknown }, Config> = profileConfig
+  static Config: z<{ maxParallelToolCalls?: number; orderedDelivery?: boolean; agents?: unknown }, Config> = profileConfig
 
   /** Validated configuration owned by the agent-loop service. */
   readonly config: Config
@@ -187,13 +193,13 @@ export class AgentLoop extends Service {
   private inboxProjectionHandle!: ProjectionHandle<InboxProjectionState>
 
   constructor(ctx: Context, config: Config)
-  constructor(ctx: Context, { agents, maxParallelToolCalls }: ReturnType<typeof profileConfig>) {
+  constructor(ctx: Context, { agents, maxParallelToolCalls, orderedDelivery }: ReturnType<typeof profileConfig>) {
     super(ctx, 'agentLoop')
 
     if (agents && (!Array.isArray(agents) || agents.length > 0)) {
       ctx.logger.warn('agent-loop.agents is deprecated and ignored. Create and resume Agents through ctx.agents.')
     }
-    this.config = { maxParallelToolCalls }
+    this.config = { maxParallelToolCalls, orderedDelivery }
     this.ownership = new FactoryOwnership(ctx.fiber)
     this.runtime = { ctx }
   }

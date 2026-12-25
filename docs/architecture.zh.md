@@ -82,7 +82,7 @@ AgentLoop 回滚失败的初始化，在执行已排队的工作前等待串行 
 
 ```text
 turn/start
-  claim next-step input plus one queued message
+  claim next-step input plus one queued message (or the ordered human batch with orderedDelivery)
   snapshot model selection; capture ToolStep; assemble sections + ToolStep schemas
   -> agent/pre-step; project runtime context at fallback
                                      reject | enter(messages, startsRequestSeries?)
@@ -99,7 +99,7 @@ turn/start
        assistant/message | assistant/attempt -> agent/assistant-stream end
      tool/call* -> tools/pre-execute -> tools/execute -> tools/post-execute -> tool/result*
      step/end
-     tools owe another request, or next-step input arrived -> claim -> next step
+     tools owe another request, ordered queued input arrived, or next-step input arrived -> claim -> next step
   -> agent/turn-stopping
 turn/end
 ```
@@ -109,6 +109,8 @@ turn/end
 创建、导入、fork 和恢复都通过 [`ctx.agents`](../packages/core/agent-loop/README.zh.md#use-this-package) 进行。注册表向 `AgentFactory.start` 传入 Session ID 或可写的 `SessionData`。循环接管这些数据（[生命周期](../packages/core/agent-loop/README.zh.md#creation-and-teardown)）。fork 时，持久化后端先排空父会话已打开的写句柄中的待写事件。setup 在 Session 进入 SessionStore 并完成 `session/created` 之后、`agent/created` 之前运行。收尾事件先于移除提交。
 
 注入的上下文等待正常唤醒。`inbox` 投影记录队列和[为尚未开启的步骤领取的消息](../packages/core/agent-loop/README.zh.md#returned-input)，独立于 Agent 的生命周期。
+
+循环启用 `orderedDelivery` 后，非子 Agent 的步骤通过 `ReactLoopInbox.claimOrdered()` 领取：`next-turn` 队首连续的人类输入（`user`、`retry` 和 `user-question-reply`）连同 `next-step` 输入一起提升，合并批次按首次进入 inbox 的插入顺序排列。`next-turn` 队首出现非人类消息时停止提升。inbox 事件与存储格式保持不变。
 
 循环在组装前捕获 Session 模型选择与该 Agent 的 [`ToolStep`](subsystems/tools.zh.md#tool-registries-roots-and-model-steps)；重试保留这两者，省略推理强度时使用适配器默认值。系统组装同时捕获活跃来源值、生命周期与已提交的 Session 准入，由此确定是追加更新还是重建完整提示词。`agent/pre-step` 监听器接纳、改写或拒绝已领取消息；首次领取被拒绝或为空时，关闭不含步骤的持久轮次。enter 决策可设置 `startsRequestSeries`：循环记录新的 `request/header`（原因为 `series`，或在封装同时变化时为携带 `startsSeries: true` 的 `change`）。包装监听器通过 `{ ...decision, messages }` 保留该声明。
 

@@ -131,6 +131,11 @@ export interface Config {
    */
   maxParallelToolCalls: Volatile<number>
   /**
+   * Deliver queued human prompts and steering input in first-arrival order at
+   * the next step boundary. Omission keeps ordinary follow-ups in their own turns.
+   */
+  orderedDelivery: boolean
+  /**
    * Ignored at startup. Falsy values and empty arrays are silent. Other values produce one warning per load.
    * @deprecated Create and resume Agents through `ctx.agents`.
    */
