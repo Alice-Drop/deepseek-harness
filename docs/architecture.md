@@ -82,7 +82,7 @@ A **step** is one model request plus the tools it calls. A **turn** is zero or m
 
 ```text
 turn/start
-  claim next-step input plus one queued message
+  claim next-step input plus one queued message (or the ordered human batch with orderedDelivery)
   snapshot model selection; capture ToolStep; assemble sections + ToolStep schemas
   -> agent/pre-step; project runtime context at fallback
                                      reject | enter(messages, startsRequestSeries?)
@@ -99,7 +99,7 @@ turn/start
        assistant/message | assistant/attempt -> agent/assistant-stream end
      tool/call* -> tools/pre-execute -> tools/execute -> tools/post-execute -> tool/result*
      step/end
-     tools owe another request, or next-step input arrived -> claim -> next step
+     tools owe another request, ordered queued input arrived, or next-step input arrived -> claim -> next step
   -> agent/turn-stopping
 turn/end
 ```
@@ -109,6 +109,8 @@ turn/end
 Creation, import, fork and resume go through [`ctx.agents`](../packages/core/agent-loop/README.md#use-this-package). The registry passes a Session ID or writable `SessionData` to `AgentFactory.start`. The loop owns the data ([lifecycle](../packages/core/agent-loop/README.md#creation-and-teardown)). For a fork, persistence backends first drain any open parent writer. Setup follows SessionStore entry and `session/created`, before `agent/created`. Closing events precede removal.
 
 Injected context waits for a wake. The `inbox` projection tracks queues and [claims for unopened steps](../packages/core/agent-loop/README.md#returned-input) across Agent lifetimes.
+
+With `orderedDelivery` enabled on the loop, a non-subagent step claims its normal batch through `ReactLoopInbox.claimOrdered()`: leading human `next-turn` input (`user`, `retry`, and `user-question-reply`) is promoted alongside `next-step` input, and the combined batch is ordered by first inbox insertion. A non-human `next-turn` head stops promotion. The inbox event and storage format is unchanged.
 
 Before assembly, the loop captures Session model selection and the Agent's [`ToolStep`](subsystems/tools.md#tool-registries-roots-and-model-steps); retries retain both; omitted reasoning effort uses adapter defaults. System assembly captures live source values and lifecycle with committed Session admissions, fixing whether to append updates or rebuild the full prompt. `agent/pre-step` listeners accept, rewrite, or reject claimed messages; a rejected or empty first claim closes a durable turn without a step. An enter decision may set `startsRequestSeries`: the loop logs a fresh `request/header` (reason `series`, or `change` with `startsSeries: true` when the envelope also changed). Wrapping listeners preserve it with `{ ...decision, messages }`.
 

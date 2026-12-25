@@ -31,6 +31,13 @@ const inboxClaimSchema = z.object({
   interrupted: messages,
 }).readonly()
 
+/** Sources whose messages share one user-visible arrival order. */
+const ORDERED_TURN_SOURCES: ReadonlySet<string> = new Set(['user', 'retry', 'user-question-reply'])
+
+function isOrderedTurnMessage(message: UserMessage | undefined): boolean {
+  return message !== undefined && ORDERED_TURN_SOURCES.has(message.source.kind)
+}
+
 /** `queues` is the wire view; one object lets the view reuse its reference across claim-only changes. */
 const inboxStateSchema = z.object({
   queues: inboxProjectionSchema,
@@ -138,6 +145,10 @@ export const inboxProjectionDefinition = {
 export class ReactLoopInbox implements InboxContract {
   /** Whether {@link clear} discarded the batch taken by the latest {@link claim}. */
   private claimDiscarded = false
+  /** First durable insertion position of every message identity observed by ordered claims. */
+  private readonly insertionOrders = new Map<MessageId, number>()
+  /** Next Session log offset to fold into the insertion map. */
+  private insertionScanOffset: Session['seq'] | undefined
 
   constructor(
     private readonly readState: () => InboxProjectionState,
@@ -204,6 +215,40 @@ export class ReactLoopInbox implements InboxContract {
     if (target === 'next-turn') claimed.push(...this.mutate('next-turn', 0, 1, [], false))
     for (const message of claimed) this.dispatch.emit('agent/inbox/claimed', { message, turn })
     return claimed
+  }
+
+  /**
+   * Claim one ordered-delivery step. Start with the requested boundary, then
+   * promote the contiguous human next-turn prefix so a later steer cannot
+   * overtake an earlier queued message. Return all claims by first insertion.
+   * @param target - whether this boundary also consumes one queued turn.
+   * @param turn - turn that will own the claimed batch.
+   * @returns claimed messages in arrival order; unknown synthetic messages stay last.
+   */
+  claimOrdered(target: InboxTarget, turn: number): UserMessage[] {
+    for (const event of this.session.snapshotEvents(this.insertionScanOffset)) {
+      if (event.type !== 'agent/inbox/spliced') continue
+      for (let index = 0; index < event.data.inserted.length; index += 1) {
+        const message = event.data.inserted[index]!
+        if (!this.insertionOrders.has(message.id)) {
+          this.insertionOrders.set(message.id, Number(event.seq) * 65536 + index)
+        }
+      }
+    }
+    this.insertionScanOffset = this.session.seq
+
+    const claimed = this.claim(target, turn)
+    while (isOrderedTurnMessage(this.nextTurn[0])) {
+      claimed.push(...this.claim('next-turn', turn))
+    }
+    return claimed
+      .map((message, index) => ({
+        message,
+        index,
+        order: this.insertionOrders.get(message.id) ?? Number.MAX_SAFE_INTEGER - claimed.length + index,
+      }))
+      .sort((left, right) => left.order - right.order || left.index - right.index)
+      .map(entry => entry.message)
   }
 
   /**
